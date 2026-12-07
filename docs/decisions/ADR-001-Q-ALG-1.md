@@ -3,7 +3,7 @@
 | Feld | Wert |
 |---|---|
 | Status | DECIDED (bedingt, Validierungs-Gate offen) |
-| Version / Head | 1.1.0 / `32fb5af6` (`Q-ALG-1.ledger.json`, `verify() = true`) |
+| Version / Head | 1.1.0 / `94b27292` (`Q-ALG-1.ledger.json`, `verify() = true`; Bewertungs-JSONs nachträglich versioniert, vorher durch `.gitignore *.json` ausgeschlossen) |
 | Router (R2) | QNT (3 Tag-Treffer) · OPS (2) · RSK (2, adversarial) |
 | Replay | `python3 -I docs/decisions/run_q_alg_1.py` |
 

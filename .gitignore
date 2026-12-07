@@ -75,3 +75,6 @@ jspm_packages/
 # Temporary folders
 tmp/
 temp/
+# Entscheidungs-Ledger und Bewertungen (Audit-Artefakte) versionieren
+!docs/decisions/*.json
+__pycache__/

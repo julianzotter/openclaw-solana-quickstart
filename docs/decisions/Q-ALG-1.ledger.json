@@ -1,0 +1,74 @@
+[
+ {
+  "kind": "GOAL",
+  "payload": {
+   "ref": "config/AGENTS.md",
+   "criteria": {
+    "signal": 0.3,
+    "risk": 0.3,
+    "robust": 0.2,
+    "impl": 0.2
+   }
+  },
+  "prev": "GENESIS",
+  "v": [
+   1,
+   0,
+   0
+  ],
+  "hash": "bfddcd700e623730a1d1ec894c1651ae6e660dc77f6671685ec0618b53e0b5f9"
+ },
+ {
+  "kind": "ROUTE",
+  "payload": {
+   "q": "Q-ALG-1",
+   "roles": [
+    "QNT",
+    "OPS",
+    "RSK"
+   ]
+  },
+  "prev": "bfddcd700e623730a1d1ec894c1651ae6e660dc77f6671685ec0618b53e0b5f9",
+  "v": [
+   1,
+   0,
+   1
+  ],
+  "hash": "f90435391019f1885ba7439672e6f71cff6c68602a7ada641ba172a1b7ccb84c"
+ },
+ {
+  "kind": "ASSESS",
+  "payload": {
+   "q": "Q-ALG-1",
+   "round": 1,
+   "n": 12,
+   "sha256": {
+    "QNT": "ef06566e00439bb6",
+    "OPS": "29c9f5b17d073f6d",
+    "RSK": "f86d8cd1e8cfd2cf"
+   }
+  },
+  "prev": "f90435391019f1885ba7439672e6f71cff6c68602a7ada641ba172a1b7ccb84c",
+  "v": [
+   1,
+   0,
+   2
+  ],
+  "hash": "ae295f3cd431df97ca5ad61c028c1a9e64c8b3538d128f49475a2c6243b0aa84"
+ },
+ {
+  "kind": "AGGREGATE",
+  "payload": {
+   "q": "Q-ALG-1",
+   "status": "DECIDED",
+   "decision": "A1"
+  },
+  "prev": "ae295f3cd431df97ca5ad61c028c1a9e64c8b3538d128f49475a2c6243b0aa84",
+  "v": [
+   1,
+   1,
+   0
+  ],
+  "hash": "94b27292b4056e8a14d7951d104c48c1586aa6185be9ec7eaa172576510af7fb"
+ }
+]
