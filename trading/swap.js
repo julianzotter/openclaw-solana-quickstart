@@ -1,24 +1,50 @@
-const { Connection, Keypair, VersionedTransaction } = require('@solana/web3.js');
+const { Connection, Keypair, PublicKey, VersionedTransaction } = require('@solana/web3.js');
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
 class JupiterSwap {
-    constructor(rpcUrl = 'https://api.mainnet-beta.solana.com', maxSlippage = 1) {
+    /**
+     * @param {string} rpcUrl
+     * @param {number} maxSlippage in %
+     * @param {{allowEphemeralWallet?: boolean}} opts  Dry-Run ohne Wallet-Datei
+     */
+    constructor(rpcUrl = 'https://api.mainnet-beta.solana.com', maxSlippage = 1, opts = {}) {
         this.connection = new Connection(rpcUrl, 'confirmed');
         this.maxSlippage = maxSlippage;
-        this.baseUrl = 'https://quote-api.jup.ag/v6';
-        
-        // Load wallet
+        // quote-api.jup.ag/v6 ist abgekündigt; Nachfolger: api.jup.ag/swap/v1
+        this.baseUrl = process.env.JUPITER_API_URL || 'https://api.jup.ag/swap/v1';
+        this.decimalsCache = new Map([[USDC_MINT, 6]]);
+
         const walletPath = path.join(process.env.HOME, '.openclaw/workspace/solana-wallet.json');
-        if (!fs.existsSync(walletPath)) {
+        if (fs.existsSync(walletPath)) {
+            const secretKey = new Uint8Array(JSON.parse(fs.readFileSync(walletPath, 'utf8')));
+            this.wallet = Keypair.fromSecretKey(secretKey);
+            this.ephemeral = false;
+        } else if (opts.allowEphemeralWallet) {
+            this.wallet = Keypair.generate(); // nur Paper-Trading: signiert nie
+            this.ephemeral = true;
+            console.log('⚠️  Keine Wallet-Datei — ephemere Wallet nur für DRY_RUN');
+        } else {
             throw new Error(`Wallet file not found: ${walletPath}`);
         }
-        
-        const secretKey = new Uint8Array(JSON.parse(fs.readFileSync(walletPath, 'utf8')));
-        this.wallet = Keypair.fromSecretKey(secretKey);
-        
+
         console.log(`🔑 Wallet loaded: ${this.wallet.publicKey.toString()}`);
+    }
+
+    /**
+     * Token-Decimals on-chain lesen (Jupiter-Quotes enthalten keine Decimals).
+     * @param {string} mint
+     * @returns {Promise<number>}
+     */
+    async getDecimals(mint) {
+        if (this.decimalsCache.has(mint)) return this.decimalsCache.get(mint);
+        const supply = await this.connection.getTokenSupply(new PublicKey(mint));
+        const decimals = supply.value.decimals;
+        this.decimalsCache.set(mint, decimals);
+        return decimals;
     }
 
     /**
@@ -71,6 +97,10 @@ class JupiterSwap {
                 return 'DRY_RUN_TX_' + Date.now();
             }
 
+            if (this.ephemeral) {
+                throw new Error('Ephemere Wallet: Live-Swap verweigert (nur DRY_RUN)');
+            }
+
             // Get swap transaction
             const swapResponse = await axios.post(`${this.baseUrl}/swap`, {
                 quoteResponse: quote,
@@ -117,7 +147,7 @@ class JupiterSwap {
      * Perform a complete swap operation (quote + execute)
      * @param {string} inputToken - Input token symbol or mint
      * @param {string} outputToken - Output token symbol or mint  
-     * @param {number} amount - Amount to swap
+     * @param {number|string|bigint} amount - Amount in base units (Rohmenge)
      * @param {boolean} dryRun - Paper trading mode
      * @returns {Promise<Object>} Swap result
      */
@@ -134,9 +164,12 @@ class JupiterSwap {
             // Get quote
             const quote = await this.getQuote(inputMint, outputMint, amount);
             
-            const inputAmount = parseFloat(quote.inAmount) / Math.pow(10, quote.inputDecimals || 6);
-            const outputAmount = parseFloat(quote.outAmount) / Math.pow(10, quote.outputDecimals || 6);
-            const priceImpact = parseFloat(quote.priceImpactPct || 0);
+            // Decimals on-chain (Quote liefert keine) — vorher fix 6 angenommen
+            const inputDecimals = await this.getDecimals(inputMint);
+            const outputDecimals = await this.getDecimals(outputMint);
+            const inputAmount = Number(quote.inAmount) / 10 ** inputDecimals;
+            const outputAmount = Number(quote.outAmount) / 10 ** outputDecimals;
+            const priceImpact = parseFloat(quote.priceImpactPct || 0); // Rohwert der API (unverändert)
 
             console.log(`📊 Quote: ${inputAmount} ${inputToken} → ${outputAmount.toFixed(6)} ${outputToken}`);
             console.log(`📈 Price Impact: ${priceImpact.toFixed(2)}%`);
@@ -150,8 +183,14 @@ class JupiterSwap {
                 signature,
                 inputToken,
                 outputToken,
+                inputMint,
+                outputMint,
                 inputAmount,
                 outputAmount,
+                inputAmountRaw: quote.inAmount,   // Basiseinheiten (String, verlustfrei)
+                outputAmountRaw: quote.outAmount,
+                inputDecimals,
+                outputDecimals,
                 priceImpact,
                 executionTime,
                 timestamp: new Date().toISOString(),
@@ -176,14 +215,14 @@ class JupiterSwap {
      */
     async getMintAddress(token) {
         // If it's already a mint address, return as-is
-        if (token.length === 44 && /^[A-Za-z0-9]+$/.test(token)) {
+        if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(token)) {
             return token;
         }
 
         // Common token mint addresses
         const tokenMints = {
             'SOL': 'So11111111111111111111111111111111111111112', // Wrapped SOL
-            'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+            'USDC': USDC_MINT,
             'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
             'RAY': '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R',
             'SRM': 'SRMuApVNdxXokk5GT7XD5cUUgXMBCoAz2LHeuAoKWRt'
@@ -224,6 +263,7 @@ class JupiterSwap {
 }
 
 module.exports = JupiterSwap;
+module.exports.USDC_MINT = USDC_MINT;
 
 // CLI usage example
 if (require.main === module) {
@@ -240,8 +280,11 @@ if (require.main === module) {
         const isDryRun = dryRun === 'true';
 
         try {
-            const swapper = new JupiterSwap(process.env.RPC_URL);
-            const result = await swapper.swap(inputToken, outputToken, parseFloat(amount), isDryRun);
+            const swapper = new JupiterSwap(process.env.RPC_URL, 1, { allowEphemeralWallet: isDryRun });
+            const inputMint = await swapper.getMintAddress(inputToken);
+            const decimals = await swapper.getDecimals(inputMint);
+            const raw = BigInt(Math.round(parseFloat(amount) * 10 ** decimals)); // UI -> Basiseinheiten
+            const result = await swapper.swap(inputToken, outputToken, raw, isDryRun);
             
             console.log('✅ Swap completed:', result.signature);
         } catch (error) {

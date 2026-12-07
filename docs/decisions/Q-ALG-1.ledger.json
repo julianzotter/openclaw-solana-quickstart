@@ -70,5 +70,23 @@
    0
   ],
   "hash": "94b27292b4056e8a14d7951d104c48c1586aa6185be9ec7eaa172576510af7fb"
+ },
+ {
+  "kind": "VALIDATE",
+  "payload": {
+   "q": "Q-ALG-1",
+   "sha256": "c12be5034b4b59b4",
+   "gate": "A1: \u00d8 Netto-Rendite > 0 UND \u2265 4/7 Tokens positiv bei 0,25 % RT-Kosten",
+   "passed": false,
+   "a1_mean_return_pct": -19.24,
+   "a1_tokens_positive": 1
+  },
+  "prev": "94b27292b4056e8a14d7951d104c48c1586aa6185be9ec7eaa172576510af7fb",
+  "v": [
+   1,
+   2,
+   0
+  ],
+  "hash": "b045e1e9c024d32a4fcd840e1f71fe8ae271fe76adaa52e70f11caf46604bcad"
  }
 ]

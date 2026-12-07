@@ -78,3 +78,5 @@ temp/
 # Entscheidungs-Ledger und Bewertungen (Audit-Artefakte) versionieren
 !docs/decisions/*.json
 __pycache__/
+trading/data/
+trading/backtest-results/

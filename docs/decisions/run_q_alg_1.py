@@ -34,6 +34,20 @@ def weighted(q: Question) -> dict[str, dict[str, float]]:
     return out
 
 
+def validate(led: Ledger, qid: str, status: str) -> str:
+    """Validierungs-Gate (ADR-001): Backtest-Evidenz als eigenes Event; Gate verfehlt ⇒ ESCALATED (R6)."""
+    path = HERE / f"{qid}.validation.json"
+    if status != "DECIDED" or not path.exists():
+        return status
+    v = json.loads(path.read_text())
+    passed = bool(v["gate"]["passed"])
+    led.append("VALIDATE", {"q": qid, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()[:16],
+                            "gate": v["gate"]["criterion"], "passed": passed,
+                            "a1_mean_return_pct": round(v["gate"]["a1MeanReturnPct"], 2),
+                            "a1_tokens_positive": v["gate"]["a1TokensPositive"]}, "minor")
+    return "DECIDED" if passed else "ESCALATED"
+
+
 def main(rnd: int = 1) -> None:
     q = Question("Q-ALG-1", TAGS, CRITERIA, ("A0", "A1", "A2", "A3"))
     led = Ledger()
@@ -48,6 +62,7 @@ def main(rnd: int = 1) -> None:
     status, decision = aggregate(q)
     led.append("AGGREGATE", {"q": q.qid, "status": status, "decision": decision},
                "minor" if status == "DECIDED" else "patch")
+    status = validate(led, q.qid, status)
     print(json.dumps({"roles": roles, "per_role": weighted(q), "status": status,
                       "decision": decision, "version": led.version,
                       "head": led.events[-1]["hash"][:8], "verify": led.verify()}, indent=1))

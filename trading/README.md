@@ -2,9 +2,30 @@
 
 This directory contains the core trading logic for your OpenClaw Solana agent.
 
-## How It Works
+## Status (ADR-001, 2026-12-07)
 
-The trading bot uses a momentum-based strategy:
+> **Nur Paper-Trading.** Der Backtest auf realen 4h-Kerzen (7 Tokens, Mai–Dez 2026) ergab für die
+> gewählte Strategie A1 eine negative Netto-Rendite (Ø −19,2 % bei 0,25 % Kosten, 1/7 Tokens positiv).
+> Details: [`docs/decisions/ADR-001-Q-ALG-1.md`](../docs/decisions/ADR-001-Q-ALG-1.md).
+
+### Strategie A1 (`STRATEGY=trend`, Standard)
+- Universum: liquide Tokens (SOL, JUP, BONK, WIF, JTO, PYTH, RAY), Mindest-Liquidität `MIN_LIQUIDITY`
+- Entry: Close > EMA(50) **und** Close > Donchian-Hoch(20) auf abgeschlossenen 4h-Kerzen (GeckoTerminal)
+- Größe: Risiko 1 % des Kapitals / Stopabstand, Cap 50 USD
+- Exit: ATR(14)×3-Trailing-Stop (steigt nur) mit Hard-Stop −10 %, Prüfung alle 10 s
+- `MAX_DAILY_LOSS`: keine neuen Entries nach realisiertem Tagesverlust
+
+### Werkzeuge
+| Befehl | Zweck |
+|---|---|
+| `npm test` | Unit-Tests (Strategie, Backtest-Engine) |
+| `npm run backtest -- --costs 0,0.25,1` | Backtest A1 vs. A0-Proxy vs. Buy & Hold auf realen Kerzen |
+| `node roundtrip-cost.js 10,50` | Reale Round-Trip-Kosten aus Jupiter-Quotes (kein Handel) |
+| `DRY_RUN=true RUN_DURATION=600000 node monitor.js` | Paper-Lauf 10 min (ohne Wallet-Datei möglich) |
+
+## How It Works (legacy, `STRATEGY=legacy`)
+
+The legacy bot uses a momentum-based strategy (DexScreener-Trending liefert derzeit `pairs: null`):
 
 1. **Market Scanning** - Monitors DexScreener for trending tokens
 2. **Opportunity Detection** - Identifies tokens with strong momentum and volume

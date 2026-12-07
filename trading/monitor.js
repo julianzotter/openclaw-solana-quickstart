@@ -6,40 +6,76 @@ const path = require('path');
 require('dotenv').config();
 
 const JupiterSwap = require('./swap');
+const { USDC_MINT } = require('./swap');
+const gecko = require('./gecko');
+const strategy = require('./strategy');
+
+// Liquide, etablierte Solana-Tokens (ADR-001: kein Trending-/Memecoin-Universum)
+const DEFAULT_UNIVERSE = [
+    'So11111111111111111111111111111111111111112',  // SOL (wrapped)
+    'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',  // JUP
+    'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', // BONK
+    'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', // WIF
+    'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL',  // JTO
+    'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3', // PYTH
+    '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R'  // RAY
+];
+
+const num = (v, d) => (v === undefined || v === '' || Number.isNaN(parseFloat(v)) ? d : parseFloat(v));
 
 class TradingMonitor {
     constructor() {
         this.config = {
             // RPC Configuration
             rpcUrl: process.env.RPC_URL || 'https://api.mainnet-beta.solana.com',
-            
+
+            // Strategie: 'trend' (A1, ADR-001) oder 'legacy' (A0, alter Momentum-Filter)
+            strategy: (process.env.STRATEGY || 'trend').toLowerCase(),
+            universe: (process.env.UNIVERSE || DEFAULT_UNIVERSE.join(',')).split(',').map(s => s.trim()).filter(Boolean),
+            barHours: num(process.env.BAR_HOURS, 4),
+            donchian: num(process.env.DONCHIAN_BARS, strategy.DEFAULTS.donchian),
+            emaLen: num(process.env.EMA_BARS, strategy.DEFAULTS.emaLen),
+            atrLen: num(process.env.ATR_BARS, strategy.DEFAULTS.atrLen),
+            atrMult: num(process.env.ATR_MULT, strategy.DEFAULTS.atrMult),
+            riskPct: num(process.env.RISK_PER_TRADE_PCT, strategy.DEFAULTS.riskPct),
+
             // Trading Parameters
-            positionSize: parseFloat(process.env.POSITION_SIZE) || 10, // USDC per trade
-            maxSlippage: parseFloat(process.env.MAX_SLIPPAGE) || 1, // Percentage
-            minLiquidity: parseFloat(process.env.MIN_LIQUIDITY) || 100000, // USD
-            stopLoss: parseFloat(process.env.STOP_LOSS) || 10, // Percentage
-            
-            // Entry Criteria
-            minVolume24h: parseFloat(process.env.MIN_VOLUME_24H) || 50000, // USD
-            minPriceChange: parseFloat(process.env.MIN_PRICE_CHANGE) || 5, // Percentage
-            minMarketCap: parseFloat(process.env.MIN_MARKET_CAP) || 100000, // USD
-            
+            positionSize: num(process.env.POSITION_SIZE, 10), // USDC per trade (legacy)
+            maxPositionUsd: num(process.env.MAX_POSITION_USD, 50), // Hard-Cap (AGENTS.md)
+            maxSlippage: num(process.env.MAX_SLIPPAGE, 1), // Percentage
+            minLiquidity: num(process.env.MIN_LIQUIDITY, 100000), // USD
+            stopLoss: num(process.env.STOP_LOSS, 10), // Percentage (Hard-Stop)
+
+            // Entry Criteria (legacy)
+            minVolume24h: num(process.env.MIN_VOLUME_24H, 50000), // USD
+            minPriceChange: num(process.env.MIN_PRICE_CHANGE, 5), // Percentage
+            minMarketCap: num(process.env.MIN_MARKET_CAP, 100000), // USD
+
             // Timing
-            scanInterval: parseInt(process.env.SCAN_INTERVAL) || 30000, // Milliseconds
-            maxPositions: parseInt(process.env.MAX_POSITIONS) || 3,
-            
+            scanInterval: num(process.env.SCAN_INTERVAL, 60000), // Milliseconds
+            positionCheckInterval: num(process.env.POSITION_CHECK_INTERVAL, 10000), // Stops öfter prüfen
+            maxPositions: num(process.env.MAX_POSITIONS, 3),
+            runDuration: num(process.env.RUN_DURATION, 0), // ms; 0 = unbegrenzt
+
             // Safety
             dryRun: process.env.DRY_RUN === 'true',
+            paperEquity: num(process.env.PAPER_EQUITY, 100), // USDC-Startkapital im DRY_RUN
+            maxDailyLoss: num(process.env.MAX_DAILY_LOSS, 100), // USD realisiert je UTC-Tag
             blacklist: (process.env.BLACKLIST || 'MEME,SCAM,INU,DOGE').split(',').map(s => s.trim().toLowerCase())
         };
 
-        this.swapper = new JupiterSwap(this.config.rpcUrl, this.config.maxSlippage);
+        this.swapper = new JupiterSwap(this.config.rpcUrl, this.config.maxSlippage,
+            { allowEphemeralWallet: this.config.dryRun });
         this.positions = new Map(); // Track current positions
+        this.markets = new Map();   // mint -> { pool, tokenSide, bars, barKey }
+        this.busy = new Set();      // Adressen mit laufendem Swap
+        this.realizedPnl = 0;       // Sitzung
+        this.dailyPnl = this.loadDailyPnl();
         this.isScanning = false;
-        
+
         console.log('🚀 OpenClaw Solana Trading Monitor Started');
         console.log('📊 Configuration:', JSON.stringify(this.config, null, 2));
-        
+
         if (this.config.dryRun) {
             console.log('🧪 DRY RUN MODE: No real trades will be executed');
         }
@@ -50,13 +86,19 @@ class TradingMonitor {
      */
     async start() {
         console.log('👀 Starting market monitoring...');
-        
+
         // Initial balance check
         await this.checkBalance();
-        
-        // Start scanning loop
-        this.scanLoop();
-        
+
+        // Getrennte Schleifen: Signale (langsam) und Stops (schnell)
+        this.isScanning = true;
+        this.loop('scan', () => this.scanMarkets(), this.config.scanInterval);
+        this.loop('positions', () => this.checkPositions(), this.config.positionCheckInterval);
+
+        if (this.config.runDuration > 0) {
+            setTimeout(() => this.stop(), this.config.runDuration);
+        }
+
         // Handle graceful shutdown
         process.on('SIGINT', () => {
             console.log('\n🛑 Shutting down trading monitor...');
@@ -69,28 +111,22 @@ class TradingMonitor {
      */
     stop() {
         this.isScanning = false;
-        console.log('✅ Trading monitor stopped');
+        console.log(`✅ Trading monitor stopped (realisiert Sitzung: ${this.realizedPnl.toFixed(2)} USD, ` +
+            `offen: ${this.positions.size})`);
         process.exit(0);
     }
 
     /**
-     * Main scanning loop
+     * Generic loop with error isolation
      */
-    async scanLoop() {
-        this.isScanning = true;
-        
+    async loop(name, fn, interval) {
         while (this.isScanning) {
             try {
-                await this.scanMarkets();
-                await this.checkPositions();
-                
-                // Wait for next scan
-                await this.sleep(this.config.scanInterval);
-                
+                await fn();
             } catch (error) {
-                console.error('❌ Error in scan loop:', error.message);
-                await this.sleep(5000); // Wait 5s on error
+                console.error(`❌ Error in ${name} loop:`, error.message);
             }
+            await this.sleep(interval);
         }
     }
 
@@ -98,77 +134,100 @@ class TradingMonitor {
      * Scan markets for trading opportunities
      */
     async scanMarkets() {
-        try {
-            console.log(`🔍 [${new Date().toISOString()}] Scanning markets...`);
-            
-            // Get trending tokens from DexScreener
-            const tokens = await this.getTrendingTokens();
-            console.log(`📈 Found ${tokens.length} trending tokens`);
-            
-            // Filter for opportunities
-            const opportunities = tokens.filter(token => this.isGoodOpportunity(token));
-            
-            if (opportunities.length === 0) {
-                console.log('⏳ No opportunities found, waiting...');
-                return;
+        console.log(`🔍 [${new Date().toISOString()}] Scanning markets (${this.config.strategy})...`);
+
+        if (this.isHalted()) {
+            console.log(`🛑 Daily loss limit erreicht (${this.dailyPnl.pnl.toFixed(2)} / -${this.config.maxDailyLoss} USD) — keine neuen Entries`);
+            return;
+        }
+
+        if (this.config.strategy === 'legacy') {
+            return this.scanLegacy();
+        }
+        return this.scanTrend();
+    }
+
+    /**
+     * A1: Donchian-Breakout + EMA-Filter auf abgeschlossenen Bars
+     */
+    async scanTrend() {
+        const snapshots = await this.getTokensData(this.config.universe);
+
+        for (const mint of this.config.universe) {
+            if (this.positions.size >= this.config.maxPositions) {
+                console.log(`🚫 Max positions (${this.config.maxPositions}) reached`);
+                break;
             }
-            
-            console.log(`🎯 Found ${opportunities.length} opportunities:`);
-            opportunities.forEach(token => {
-                console.log(`   ${token.symbol}: +${token.priceChange24h.toFixed(1)}% (Vol: $${(token.volume24h/1000).toFixed(0)}K)`);
-            });
-            
-            // Execute trades for best opportunities
-            const topOpportunities = opportunities.slice(0, Math.min(3, opportunities.length));
-            
-            for (const token of topOpportunities) {
-                if (this.positions.size >= this.config.maxPositions) {
-                    console.log(`🚫 Max positions (${this.config.maxPositions}) reached`);
-                    break;
-                }
-                
-                await this.enterPosition(token);
+            if (this.positions.has(mint) || this.busy.has(mint)) continue;
+
+            const snap = snapshots.get(mint);
+            if (!snap || snap.liquidity < this.config.minLiquidity) {
+                console.log(`   ${snap?.symbol || mint.slice(0, 6)}: skip (Liquidität ${snap ? Math.round(snap.liquidity) : '?'} USD)`);
+                continue;
             }
-            
-        } catch (error) {
-            console.error('❌ Error scanning markets:', error.message);
+
+            const { bars, ind } = await this.getSignalBars(mint);
+            const i = bars.length - 1;
+            const sig = strategy.entrySignal(bars, ind, i, this.params());
+            console.log(`   ${snap.symbol}: close=${bars[i]?.c?.toPrecision(6)} → ${sig.enter ? '🎯 ENTRY' : sig.reason}`);
+            if (!sig.enter) continue;
+
+            await this.enterTrend(mint, snap, ind.atr[i], sig.reason);
+        }
+    }
+
+    /**
+     * Entry nach A1-Regeln mit Vol-Sizing
+     */
+    async enterTrend(mint, snap, atrValue, reason) {
+        const p = this.params();
+        const stop = strategy.initialStop(snap.price, atrValue, p);
+        const sizeUsd = strategy.positionSizeUsd(await this.getEquity(), snap.price, stop, p);
+        if (sizeUsd < 1) {
+            console.log(`   ${snap.symbol}: Positionsgröße ${sizeUsd.toFixed(2)} USD < 1 — übersprungen`);
+            return;
+        }
+        await this.enterPosition({ ...snap, address: mint }, sizeUsd, { strategy: 'trend', atr: atrValue, reason });
+    }
+
+    /**
+     * A0 (legacy): Momentum-Filter auf DexScreener-Trending
+     */
+    async scanLegacy() {
+        const tokens = await this.getTrendingTokens();
+        console.log(`📈 Found ${tokens.length} trending tokens`);
+
+        const opportunities = tokens.filter(token => this.isGoodOpportunity(token));
+        if (opportunities.length === 0) {
+            console.log('⏳ No opportunities found, waiting...');
+            return;
+        }
+
+        for (const token of opportunities.slice(0, 3)) {
+            if (this.positions.size >= this.config.maxPositions) break;
+            await this.enterPosition(token, this.config.positionSize, { strategy: 'legacy' });
         }
     }
 
     /**
      * Get trending tokens from DexScreener
+     * Hinweis: Endpoint liefert aktuell `pairs: null` (Stand 2026-12) ⇒ A0 handelt nie.
      */
     async getTrendingTokens() {
         try {
             const response = await axios.get('https://api.dexscreener.com/latest/dex/tokens/trending', {
                 timeout: 10000
             });
-            
+
             if (!response.data?.pairs) {
                 return [];
             }
-            
-            // Process and filter tokens
+
             return response.data.pairs
                 .filter(pair => pair.chainId === 'solana')
-                .map(pair => ({
-                    address: pair.baseToken.address,
-                    symbol: pair.baseToken.symbol,
-                    name: pair.baseToken.name,
-                    price: parseFloat(pair.priceUsd) || 0,
-                    priceChange24h: parseFloat(pair.priceChange?.h24) || 0,
-                    volume24h: parseFloat(pair.volume?.h24) || 0,
-                    liquidity: parseFloat(pair.liquidity?.usd) || 0,
-                    marketCap: parseFloat(pair.fdv) || 0,
-                    pairAddress: pair.pairAddress
-                }))
-                .filter(token => 
-                    token.price > 0 && 
-                    token.volume24h > 0 && 
-                    token.symbol && 
-                    token.address
-                );
-                
+                .map(pair => this.mapPair(pair))
+                .filter(token => token.price > 0 && token.volume24h > 0 && token.symbol && token.address);
+
         } catch (error) {
             console.error('❌ Error fetching trending tokens:', error.message);
             return [];
@@ -176,71 +235,69 @@ class TradingMonitor {
     }
 
     /**
-     * Check if a token is a good trading opportunity
+     * Check if a token is a good trading opportunity (legacy)
      */
     isGoodOpportunity(token) {
-        // Basic filters
         if (token.volume24h < this.config.minVolume24h) return false;
         if (Math.abs(token.priceChange24h) < this.config.minPriceChange) return false;
         if (token.liquidity < this.config.minLiquidity) return false;
         if (token.marketCap < this.config.minMarketCap) return false;
-        
-        // Blacklist check
+
         const symbolLower = token.symbol.toLowerCase();
-        if (this.config.blacklist.some(word => symbolLower.includes(word))) {
-            return false;
-        }
-        
-        // Already have position
+        if (this.config.blacklist.some(word => symbolLower.includes(word))) return false;
         if (this.positions.has(token.address)) return false;
-        
-        // Positive momentum (for now, only buy on upward moves)
         if (token.priceChange24h <= 0) return false;
-        
+
         return true;
     }
 
     /**
      * Enter a trading position
+     * Fill-Preis = USDC-Einsatz / erhaltene Tokens (nicht DexScreener-Preis)
      */
-    async enterPosition(token) {
+    async enterPosition(token, sizeUsd, plan) {
+        this.busy.add(token.address);
         try {
-            console.log(`🚀 Entering position: ${token.symbol} (${token.address})`);
-            
-            // Calculate amount to swap (in USDC base units)
-            const usdcAmount = this.config.positionSize * Math.pow(10, 6); // USDC has 6 decimals
-            
-            // Execute swap: USDC -> Token
-            const result = await this.swapper.swap(
-                'USDC',
-                token.address,
-                usdcAmount,
-                this.config.dryRun
-            );
-            
-            // Record position
+            const usdcRaw = BigInt(Math.round(Math.min(sizeUsd, this.config.maxPositionUsd) * 1e6)); // USDC: 6 decimals
+            console.log(`🚀 Entering position: ${token.symbol} (${token.address}) ${Number(usdcRaw) / 1e6} USDC`);
+
+            const result = await this.swapper.swap(USDC_MINT, token.address, usdcRaw, this.config.dryRun);
+            const fillPrice = result.inputAmount / result.outputAmount;
+            const stopLoss = plan.strategy === 'trend'
+                ? strategy.initialStop(fillPrice, plan.atr, this.params())
+                : fillPrice * (1 - this.config.stopLoss / 100);
+
             const position = {
                 token: token.symbol,
                 address: token.address,
-                entryPrice: token.price,
+                strategy: plan.strategy,
+                entryPrice: fillPrice,
+                quotedPrice: token.price,
                 entryTime: new Date().toISOString(),
                 amount: result.outputAmount,
-                usdcInvested: this.config.positionSize,
+                amountRaw: result.outputAmountRaw,
+                decimals: result.outputDecimals,
+                usdcInvested: result.inputAmount,
                 signature: result.signature,
-                stopLoss: token.price * (1 - this.config.stopLoss / 100)
+                stopLoss,
+                highSinceEntry: fillPrice,
+                atr: plan.atr ?? null,
+                exitFailures: 0
             };
-            
+
             this.positions.set(token.address, position);
-            
-            console.log(`✅ Position entered: ${position.amount.toFixed(2)} ${token.symbol}`);
-            console.log(`💰 Invested: $${position.usdcInvested} USDC`);
-            console.log(`🎯 Stop Loss: $${position.stopLoss.toFixed(6)}`);
-            
-            // Save position to file
+            console.log(`✅ Position entered: ${position.amount.toFixed(4)} ${token.symbol} @ ${fillPrice.toPrecision(6)} (Quote ${token.price})`);
+            console.log(`🎯 Stop: ${stopLoss.toPrecision(6)} (${(((stopLoss / fillPrice) - 1) * 100).toFixed(1)}%)`);
+
             this.savePositions();
-            
+            this.logTrade({ type: 'ENTRY', token: token.symbol, address: token.address, strategy: plan.strategy,
+                reason: plan.reason, fillPrice, quotedPrice: token.price, invested: result.inputAmount,
+                stopLoss, signature: result.signature, dryRun: this.config.dryRun });
+
         } catch (error) {
             console.error(`❌ Failed to enter position for ${token.symbol}:`, error.message);
+        } finally {
+            this.busy.delete(token.address);
         }
     }
 
@@ -249,12 +306,12 @@ class TradingMonitor {
      */
     async checkPositions() {
         if (this.positions.size === 0) return;
-        
-        console.log(`📋 Checking ${this.positions.size} positions...`);
-        
+
+        const snapshots = await this.getTokensData([...this.positions.keys()]);
         for (const [address, position] of this.positions) {
+            if (this.busy.has(address)) continue;
             try {
-                await this.checkPosition(address, position);
+                await this.checkPosition(address, position, snapshots.get(address));
             } catch (error) {
                 console.error(`❌ Error checking position ${position.token}:`, error.message);
             }
@@ -264,128 +321,229 @@ class TradingMonitor {
     /**
      * Check a single position for exit signals
      */
-    async checkPosition(address, position) {
-        // Get current token data
-        const currentData = await this.getTokenData(address);
+    async checkPosition(address, position, currentData) {
         if (!currentData) return;
-        
+
         const currentPrice = currentData.price;
         const pnl = ((currentPrice - position.entryPrice) / position.entryPrice) * 100;
         const currentValue = position.amount * currentPrice;
-        
-        console.log(`📊 ${position.token}: $${currentPrice.toFixed(6)} (${pnl > 0 ? '+' : ''}${pnl.toFixed(1)}%) Val: $${currentValue.toFixed(2)}`);
-        
-        let shouldExit = false;
-        let exitReason = '';
-        
-        // Stop loss check
-        if (currentPrice <= position.stopLoss) {
-            shouldExit = true;
-            exitReason = `Stop loss triggered (${position.stopLoss.toFixed(6)})`;
-        }
-        
-        // Time-based exit (example: exit after 4 hours if no significant gain)
-        const positionAge = Date.now() - new Date(position.entryTime).getTime();
-        const maxAge = 4 * 60 * 60 * 1000; // 4 hours
-        
-        if (positionAge > maxAge && pnl < 20) {
-            shouldExit = true;
-            exitReason = `Time exit (4h, +${pnl.toFixed(1)}%)`;
-        }
-        
-        // Profit taking (example: exit at +50% gain)
-        if (pnl > 50) {
-            shouldExit = true;
-            exitReason = `Profit taking (+${pnl.toFixed(1)}%)`;
-        }
-        
-        if (shouldExit) {
+
+        const exitReason = position.strategy === 'trend'
+            ? await this.trendExit(address, position, currentPrice)
+            : this.legacyExit(position, currentPrice, pnl);
+
+        console.log(`📊 ${position.token}: $${currentPrice.toPrecision(6)} (${pnl > 0 ? '+' : ''}${pnl.toFixed(1)}%) ` +
+            `Val: $${currentValue.toFixed(2)} Stop: ${position.stopLoss.toPrecision(6)}`);
+
+        if (exitReason) {
             await this.exitPosition(address, position, exitReason);
         }
     }
 
     /**
+     * A1-Exit: ATR-Trailing-Stop (steigt nur) inkl. Hard-Stop
+     */
+    async trendExit(address, position, price) {
+        position.highSinceEntry = Math.max(position.highSinceEntry, price);
+        const { ind } = await this.getSignalBars(address);
+        const atrNow = ind.atr.at(-1);
+        if (Number.isFinite(atrNow)) position.atr = atrNow;
+        const newStop = strategy.trailStop(position.stopLoss, position.highSinceEntry, position.atr, this.params());
+        if (newStop > position.stopLoss) {
+            position.stopLoss = newStop;
+            this.savePositions();
+        }
+        return price <= position.stopLoss ? `Trailing stop (${position.stopLoss.toPrecision(6)})` : '';
+    }
+
+    /**
+     * A0-Exit: fixer Stop, 4h-Timeout, +50 % Take-Profit
+     */
+    legacyExit(position, price, pnl) {
+        if (price <= position.stopLoss) return `Stop loss triggered (${position.stopLoss.toFixed(6)})`;
+        const positionAge = Date.now() - new Date(position.entryTime).getTime();
+        if (positionAge > 4 * 60 * 60 * 1000 && pnl < 20) return `Time exit (4h, +${pnl.toFixed(1)}%)`;
+        if (pnl > 50) return `Profit taking (+${pnl.toFixed(1)}%)`;
+        return '';
+    }
+
+    /**
      * Exit a trading position
+     * Verkauft exakt die Rohmenge aus dem Entry (keine Decimals-Annahme).
+     * Fehlschlag: Position bleibt offen und wird im nächsten Takt erneut versucht.
      */
     async exitPosition(address, position, reason) {
+        this.busy.add(address);
         try {
             console.log(`🚪 Exiting position: ${position.token} - ${reason}`);
-            
-            // Calculate amount to swap (in token's base units)
-            const tokenAmount = Math.floor(position.amount * Math.pow(10, 6)); // Assume 6 decimals for now
-            
-            // Execute swap: Token -> USDC
-            const result = await this.swapper.swap(
-                address,
-                'USDC',
-                tokenAmount,
-                this.config.dryRun
-            );
-            
+
+            const result = await this.swapper.swap(address, USDC_MINT, BigInt(position.amountRaw), this.config.dryRun);
+
             const finalValue = result.outputAmount;
             const pnl = finalValue - position.usdcInvested;
             const pnlPercent = (pnl / position.usdcInvested) * 100;
-            
-            console.log(`✅ Position closed: ${position.token}`);
-            console.log(`💰 Final value: $${finalValue.toFixed(2)} USDC`);
+
+            console.log(`✅ Position closed: ${position.token} → $${finalValue.toFixed(2)} USDC`);
             console.log(`📈 P&L: ${pnl > 0 ? '+' : ''}$${pnl.toFixed(2)} (${pnl > 0 ? '+' : ''}${pnlPercent.toFixed(1)}%)`);
-            
-            // Remove position
+
             this.positions.delete(address);
             this.savePositions();
-            
-            // Log trade
+            this.recordPnl(pnl);
+
             this.logTrade({
-                type: 'EXIT',
-                token: position.token,
-                reason,
-                entryPrice: position.entryPrice,
-                entryTime: position.entryTime,
-                exitTime: new Date().toISOString(),
-                invested: position.usdcInvested,
-                finalValue,
-                pnl,
-                pnlPercent,
-                signature: result.signature
+                type: 'EXIT', token: position.token, address, strategy: position.strategy, reason,
+                entryPrice: position.entryPrice, exitPrice: finalValue / position.amount,
+                entryTime: position.entryTime, exitTime: new Date().toISOString(),
+                invested: position.usdcInvested, finalValue, pnl, pnlPercent,
+                signature: result.signature, dryRun: this.config.dryRun
             });
-            
+
         } catch (error) {
-            console.error(`❌ Failed to exit position for ${position.token}:`, error.message);
+            position.exitFailures = (position.exitFailures || 0) + 1;
+            this.savePositions();
+            console.error(`❌ Failed to exit position for ${position.token} (Versuch ${position.exitFailures}, Retry im nächsten Takt):`, error.message);
+        } finally {
+            this.busy.delete(address);
         }
     }
 
     /**
-     * Get current token data
+     * Kerzen (abgeschlossen) + Indikatoren; Refresh nur bei neuer Bar
      */
-    async getTokenData(address) {
-        try {
-            const response = await axios.get(`https://api.dexscreener.com/latest/dex/tokens/${address}`, {
-                timeout: 5000
-            });
-            
-            const pair = response.data?.pairs?.find(p => p.chainId === 'solana');
-            if (!pair) return null;
-            
-            return {
-                price: parseFloat(pair.priceUsd) || 0,
-                priceChange24h: parseFloat(pair.priceChange?.h24) || 0,
-                volume24h: parseFloat(pair.volume?.h24) || 0,
-                liquidity: parseFloat(pair.liquidity?.usd) || 0
-            };
-            
-        } catch (error) {
-            console.error(`❌ Error fetching token data for ${address}:`, error.message);
-            return null;
+    async getSignalBars(mint) {
+        const barMs = this.config.barHours * 3600 * 1000;
+        const barKey = Math.floor(Date.now() / barMs);
+        let m = this.markets.get(mint);
+
+        const need = Math.max(this.config.emaLen, this.config.donchian, this.config.atrLen) + 20;
+        const opts = { timeframe: 'hour', aggregate: this.config.barHours, bars: need };
+        if (!m) {
+            const { pool } = await gecko.poolWithHistory(mint, opts, need - 1);
+            m = { pool: pool.address, tokenSide: pool.baseIsToken ? 'base' : 'quote', bars: [], barKey: -1 };
+            this.markets.set(mint, m);
         }
+        if (m.barKey !== barKey) {
+            const bars = await gecko.ohlcv(m.pool, { ...opts, tokenSide: m.tokenSide });
+            m.bars = bars.filter(b => b.t + barMs <= Date.now()); // nur abgeschlossene Bars
+            m.ind = strategy.indicators(m.bars, this.params());
+            m.barKey = barKey;
+        }
+        return { bars: m.bars, ind: m.ind };
+    }
+
+    /**
+     * Strategie-Parameter aus Config
+     */
+    params() {
+        const c = this.config;
+        return { ...strategy.DEFAULTS, donchian: c.donchian, emaLen: c.emaLen, atrLen: c.atrLen,
+            atrMult: c.atrMult, riskPct: c.riskPct, hardStopPct: c.stopLoss, maxPositionUsd: c.maxPositionUsd };
+    }
+
+    /**
+     * DexScreener-Snapshot für bis zu 30 Mints je Request (liquidester Pair je Token)
+     */
+    async getTokensData(mints) {
+        const out = new Map();
+        for (let k = 0; k < mints.length; k += 30) {
+            const batch = mints.slice(k, k + 30);
+            try {
+                const response = await axios.get(`https://api.dexscreener.com/tokens/v1/solana/${batch.join(',')}`, { timeout: 10000 });
+                for (const pair of response.data || []) {
+                    const t = this.mapPair(pair);
+                    if (!batch.includes(t.address)) continue;
+                    if (!out.has(t.address) || t.liquidity > out.get(t.address).liquidity) out.set(t.address, t);
+                }
+            } catch (error) {
+                console.error('❌ Error fetching token data:', error.message);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * DexScreener-Pair -> Token-Snapshot
+     */
+    mapPair(pair) {
+        return {
+            address: pair.baseToken.address,
+            symbol: pair.baseToken.symbol,
+            name: pair.baseToken.name,
+            price: parseFloat(pair.priceUsd) || 0,
+            priceChange24h: parseFloat(pair.priceChange?.h24) || 0,
+            volume24h: parseFloat(pair.volume?.h24) || 0,
+            liquidity: parseFloat(pair.liquidity?.usd) || 0,
+            marketCap: parseFloat(pair.fdv) || 0,
+            pairAddress: pair.pairAddress
+        };
+    }
+
+    /**
+     * Kapital für Vol-Sizing: DRY_RUN = Paper-Equity + realisierte PnL, sonst USDC-Saldo
+     */
+    async getEquity() {
+        if (this.config.dryRun) return this.config.paperEquity + this.realizedPnl;
+        return this.getUsdcBalance();
+    }
+
+    /**
+     * USDC-Saldo der Wallet (SPL-Token-Konten)
+     */
+    async getUsdcBalance() {
+        const { PublicKey } = require('@solana/web3.js');
+        const res = await this.swapper.connection.getParsedTokenAccountsByOwner(
+            this.swapper.wallet.publicKey, { mint: new PublicKey(USDC_MINT) });
+        return res.value.reduce((s, a) => s + (a.account.data.parsed.info.tokenAmount.uiAmount || 0), 0);
     }
 
     /**
      * Check wallet balances
      */
     async checkBalance() {
-        // This would check SOL and USDC balances
-        // Implementation depends on your wallet setup
-        console.log('💳 Balance check - implement wallet balance checking');
+        try {
+            const sol = (await this.swapper.connection.getBalance(this.swapper.wallet.publicKey)) / 1e9;
+            const usdc = await this.getUsdcBalance();
+            console.log(`💳 Balance: ${sol.toFixed(4)} SOL, ${usdc.toFixed(2)} USDC` +
+                (this.config.dryRun ? ` (Paper-Equity: ${this.config.paperEquity} USDC)` : ''));
+        } catch (error) {
+            console.error('❌ Balance check failed:', error.message);
+        }
+    }
+
+    /**
+     * Realisierte PnL des aktuellen UTC-Tages aus trades.log
+     */
+    loadDailyPnl() {
+        const day = new Date().toISOString().slice(0, 10);
+        const state = { day, pnl: 0 };
+        const logFile = path.join(__dirname, 'trades.log');
+        if (!fs.existsSync(logFile)) return state;
+        for (const line of fs.readFileSync(logFile, 'utf8').split('\n')) {
+            try {
+                const e = JSON.parse(line);
+                if (e.type === 'EXIT' && e.timestamp?.startsWith(day) && Number.isFinite(e.pnl)) state.pnl += e.pnl;
+            } catch { /* nicht-JSON-Zeilen ignorieren */ }
+        }
+        return state;
+    }
+
+    /**
+     * PnL verbuchen (Tageswechsel UTC setzt zurück)
+     */
+    recordPnl(pnl) {
+        const day = new Date().toISOString().slice(0, 10);
+        if (this.dailyPnl.day !== day) this.dailyPnl = { day, pnl: 0 };
+        this.dailyPnl.pnl += pnl;
+        this.realizedPnl += pnl;
+    }
+
+    /**
+     * MAX_DAILY_LOSS: keine neuen Entries, Exits laufen weiter
+     */
+    isHalted() {
+        const day = new Date().toISOString().slice(0, 10);
+        if (this.dailyPnl.day !== day) this.dailyPnl = { day, pnl: 0 };
+        return this.dailyPnl.pnl <= -this.config.maxDailyLoss;
     }
 
     /**
@@ -397,7 +555,7 @@ class TradingMonitor {
             address,
             ...position
         }));
-        
+
         fs.writeFileSync(positionsFile, JSON.stringify(positionsArray, null, 2));
     }
 
@@ -406,11 +564,15 @@ class TradingMonitor {
      */
     loadPositions() {
         const positionsFile = path.join(__dirname, 'positions.json');
-        
+
         if (fs.existsSync(positionsFile)) {
             try {
                 const data = JSON.parse(fs.readFileSync(positionsFile, 'utf8'));
                 data.forEach(pos => {
+                    if (!pos.amountRaw) {
+                        console.error(`⚠️  ${pos.token}: Altformat ohne amountRaw — bitte manuell prüfen, nicht geladen`);
+                        return;
+                    }
                     this.positions.set(pos.address, pos);
                 });
                 console.log(`📁 Loaded ${this.positions.size} existing positions`);
@@ -428,9 +590,9 @@ class TradingMonitor {
             timestamp: new Date().toISOString(),
             ...trade
         };
-        
-        console.log('📝', JSON.stringify(logEntry, null, 2));
-        
+
+        console.log('📝', JSON.stringify(logEntry));
+
         const logFile = path.join(__dirname, 'trades.log');
         fs.appendFileSync(logFile, JSON.stringify(logEntry) + '\n');
     }
@@ -443,18 +605,18 @@ class TradingMonitor {
     }
 }
 
+module.exports = TradingMonitor;
+
 // Run the monitor
 if (require.main === module) {
     const monitor = new TradingMonitor();
-    
+
     // Load existing positions
     monitor.loadPositions();
-    
+
     // Start monitoring
     monitor.start().catch(error => {
         console.error('💥 Monitor crashed:', error);
         process.exit(1);
     });
 }
-
-module.exports = TradingMonitor;

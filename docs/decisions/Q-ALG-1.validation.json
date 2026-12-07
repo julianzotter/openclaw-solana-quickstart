@@ -1,0 +1,258 @@
+{
+ "generatedAt": "2026-12-07T19:02:46.190Z",
+ "source": "GeckoTerminal OHLCV (4h, USD), Pools gegen SOL/USDC, nur abgeschlossene Bars",
+ "params": {
+  "donchian": 20,
+  "emaLen": 50,
+  "atrLen": 14,
+  "atrMult": 3,
+  "hardStopPct": 10,
+  "riskPct": 1,
+  "maxPositionUsd": 50,
+  "barHours": 4
+ },
+ "method": "Parameter a priori fest; Entry/Exit Open Folgebar; Stops intrabar, Gap ⇒ Open; Kosten RT hälftig je Seite",
+ "data": [
+  {
+   "symbol": "SOL",
+   "pool": "SOL / USDC",
+   "from": "2026-05-01T00:00:00.000Z",
+   "to": "2026-12-07T12:00:00.000Z",
+   "nBars": 1324
+  },
+  {
+   "symbol": "JUP",
+   "pool": "JUP / SOL",
+   "from": "2026-05-01T00:00:00.000Z",
+   "to": "2026-12-07T12:00:00.000Z",
+   "nBars": 1324
+  },
+  {
+   "symbol": "BONK",
+   "pool": "Bonk / SOL",
+   "from": "2026-05-01T00:00:00.000Z",
+   "to": "2026-12-07T12:00:00.000Z",
+   "nBars": 1324
+  },
+  {
+   "symbol": "WIF",
+   "pool": "$WIF / SOL",
+   "from": "2026-01-08T16:00:00.000Z",
+   "to": "2026-12-07T12:00:00.000Z",
+   "nBars": 1998
+  },
+  {
+   "symbol": "JTO",
+   "pool": "JTO / SOL",
+   "from": "2026-05-01T00:00:00.000Z",
+   "to": "2026-12-07T12:00:00.000Z",
+   "nBars": 1324
+  },
+  {
+   "symbol": "PYTH",
+   "pool": "PYTH / SOL",
+   "from": "2026-05-01T00:00:00.000Z",
+   "to": "2026-12-07T12:00:00.000Z",
+   "nBars": 1324
+  },
+  {
+   "symbol": "RAY",
+   "pool": "RAY / SOL 0.05%",
+   "from": "2026-04-30T20:00:00.000Z",
+   "to": "2026-12-07T12:00:00.000Z",
+   "nBars": 1325
+  }
+ ],
+ "aggregateFull": {
+  "0": {
+   "A1": {
+    "meanReturnPct": -15.727733212747685,
+    "meanMaxDrawdownPct": -29.022789088527734,
+    "meanTrades": 17.714285714285715,
+    "tokensPositive": 2
+   },
+   "A0": {
+    "meanReturnPct": 0.6969248294270055,
+    "meanMaxDrawdownPct": -34.65566228806882,
+    "meanTrades": 105.14285714285714,
+    "tokensPositive": 4
+   },
+   "BH": {
+    "meanReturnPct": -21.712077320313337,
+    "meanMaxDrawdownPct": -69.57147896611436,
+    "meanTrades": 1,
+    "tokensPositive": 2
+   }
+  },
+  "1": {
+   "A1": {
+    "meanReturnPct": -28.882545206339245,
+    "meanMaxDrawdownPct": -35.698487578802684,
+    "meanTrades": 17.714285714285715,
+    "tokensPositive": 0
+   },
+   "A0": {
+    "meanReturnPct": -62.932035937121036,
+    "meanMaxDrawdownPct": -66.56261479664659,
+    "meanTrades": 105.14285714285714,
+    "tokensPositive": 0
+   },
+   "BH": {
+    "meanReturnPct": -22.49299934904321,
+    "meanMaxDrawdownPct": -69.57147896611436,
+    "meanTrades": 1,
+    "tokensPositive": 2
+   }
+  },
+  "2": {
+   "A1": {
+    "meanReturnPct": -39.925919803961946,
+    "meanMaxDrawdownPct": -42.39775543181246,
+    "meanTrades": 17.714285714285715,
+    "tokensPositive": 0
+   },
+   "A0": {
+    "meanReturnPct": -84.70747014122311,
+    "meanMaxDrawdownPct": -85.13946338996878,
+    "meanTrades": 105.14285714285714,
+    "tokensPositive": 0
+   },
+   "BH": {
+    "meanReturnPct": -23.270006981639106,
+    "meanMaxDrawdownPct": -69.57147896611436,
+    "meanTrades": 1,
+    "tokensPositive": 2
+   }
+  },
+  "0.1": {
+   "A1": {
+    "meanReturnPct": -17.14959394960196,
+    "meanMaxDrawdownPct": -29.578256940438582,
+    "meanTrades": 17.714285714285715,
+    "tokensPositive": 1
+   },
+   "A0": {
+    "meanReturnPct": -9.284911344739442,
+    "meanMaxDrawdownPct": -37.326657227881334,
+    "meanTrades": 105.14285714285714,
+    "tokensPositive": 2
+   },
+   "BH": {
+    "meanReturnPct": -21.790345671012346,
+    "meanMaxDrawdownPct": -69.57147896611436,
+    "meanTrades": 1,
+    "tokensPositive": 2
+   }
+  },
+  "0.25": {
+   "A1": {
+    "meanReturnPct": -19.236034883991234,
+    "meanMaxDrawdownPct": -30.63634265861686,
+    "meanTrades": 17.714285714285715,
+    "tokensPositive": 1
+   },
+   "A0": {
+    "meanReturnPct": -22.2997239867567,
+    "meanMaxDrawdownPct": -41.23804276407931,
+    "meanTrades": 105.14285714285714,
+    "tokensPositive": 0
+   },
+   "BH": {
+    "meanReturnPct": -21.907674802133364,
+    "meanMaxDrawdownPct": -69.57147896611436,
+    "meanTrades": 1,
+    "tokensPositive": 2
+   }
+  },
+  "0.5": {
+   "A1": {
+    "meanReturnPct": -22.593520535172054,
+    "meanMaxDrawdownPct": -32.38958553745012,
+    "meanTrades": 17.714285714285715,
+    "tokensPositive": 1
+   },
+   "A0": {
+    "meanReturnPct": -39.68454545916039,
+    "meanMaxDrawdownPct": -50.23576890177582,
+    "meanTrades": 105.14285714285714,
+    "tokensPositive": 0
+   },
+   "BH": {
+    "meanReturnPct": -22.103027634195012,
+    "meanMaxDrawdownPct": -69.57147896611436,
+    "meanTrades": 1,
+    "tokensPositive": 2
+   }
+  }
+ },
+ "halves": {
+  "h1": {
+   "A1": {
+    "meanReturnPct": -6.506912170138961,
+    "meanMaxDrawdownPct": -14.930366429562962,
+    "meanTrades": 8,
+    "tokensPositive": 3
+   },
+   "A0": {
+    "meanReturnPct": -9.019518377759416,
+    "meanMaxDrawdownPct": -23.73201929881085,
+    "meanTrades": 40.285714285714285,
+    "tokensPositive": 1
+   },
+   "BH": {
+    "meanReturnPct": -17.22042530986243,
+    "meanMaxDrawdownPct": -55.07919650228714,
+    "meanTrades": 1,
+    "tokensPositive": 1
+   }
+  },
+  "h2": {
+   "A1": {
+    "meanReturnPct": -20.23904910434001,
+    "meanMaxDrawdownPct": -28.654993862314534,
+    "meanTrades": 8.714285714285714,
+    "tokensPositive": 1
+   },
+   "A0": {
+    "meanReturnPct": -14.957078087924472,
+    "meanMaxDrawdownPct": -35.409218026713724,
+    "meanTrades": 63.57142857142857,
+    "tokensPositive": 2
+   },
+   "BH": {
+    "meanReturnPct": 0.5872268635267517,
+    "meanMaxDrawdownPct": -64.40663893132646,
+    "meanTrades": 1,
+    "tokensPositive": 3
+   }
+  }
+ },
+ "roundTripCostPct": {
+  "measuredAt": "2026-12-07",
+  "source": "Jupiter api.jup.ag/swap/v1 Quotes, ohne Netzwerk-/Priority-Fee",
+  "usd10": {
+   "SOL": 0.003,
+   "JUP": 0.044,
+   "BONK": 0.05,
+   "WIF": 0.111,
+   "JTO": 0.239,
+   "PYTH": 0.11,
+   "RAY": 0.03
+  },
+  "usd50": {
+   "SOL": 0.009,
+   "JUP": 0.048,
+   "BONK": 0.049,
+   "WIF": 0.196,
+   "JTO": 0.645,
+   "PYTH": 0.145,
+   "RAY": 0.05
+  }
+ },
+ "gate": {
+  "criterion": "A1: Ø Netto-Rendite > 0 UND ≥ 4/7 Tokens positiv bei 0,25 % RT-Kosten",
+  "a1MeanReturnPct": -19.236034883991234,
+  "a1TokensPositive": 1,
+  "passed": false
+ }
+}
