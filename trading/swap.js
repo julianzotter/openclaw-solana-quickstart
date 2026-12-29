@@ -34,6 +34,9 @@ class JupiterSwap {
 
         const walletPath = path.join(process.env.HOME, '.openclaw/workspace/solana-wallet.json');
         if (fs.existsSync(walletPath)) {
+            if ((fs.statSync(walletPath).mode & 0o077) !== 0) {
+                throw new Error(`Wallet-Datei ist für andere lesbar: chmod 600 ${walletPath}`);
+            }
             const secretKey = new Uint8Array(JSON.parse(fs.readFileSync(walletPath, 'utf8')));
             this.wallet = Keypair.fromSecretKey(secretKey);
             this.ephemeral = false;

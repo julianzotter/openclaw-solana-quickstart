@@ -74,7 +74,7 @@ else
 const { Keypair } = require('@solana/web3.js');
 const fs = require('fs');
 const keypair = Keypair.generate();
-fs.writeFileSync('$WALLET_FILE', JSON.stringify(Array.from(keypair.secretKey), null, 2));
+fs.writeFileSync('$WALLET_FILE', JSON.stringify(Array.from(keypair.secretKey), null, 2), { mode: 0o600 });
 console.log('Keypair generated and saved.');
 console.log('Public key:', keypair.publicKey.toString());
 "

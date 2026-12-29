@@ -14,3 +14,10 @@ test('DRY_RUN=false (case/space-insensitive) → live', () => {
         assert.strictEqual(resolveDryRun({ DRY_RUN: v }), false);
     }
 });
+
+test('redactUrl entfernt API-Key und Credentials', () => {
+    const { redactUrl } = require('../monitor');
+    assert.strictEqual(redactUrl('https://rpc.example.com/?api-key=SECRET'), 'https://rpc.example.com/?***');
+    assert.strictEqual(redactUrl('https://user:pw@rpc.example.com/x'), 'https://***@rpc.example.com/x');
+    assert.strictEqual(redactUrl('https://api.mainnet-beta.solana.com'), 'https://api.mainnet-beta.solana.com');
+});

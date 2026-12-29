@@ -27,6 +27,9 @@ const num = (v, d) => (v === undefined || v === '' || Number.isNaN(parseFloat(v)
  * Fail-safe: Live-Handel nur bei explizitem DRY_RUN=false.
  * Fehlend, leer oder Tippfehler → Paper-Trading (ADR-001: Gate nicht bestanden).
  */
+/** Query-String/Credentials aus URLs entfernen (RPC-URLs enthalten oft ?api-key=…). */
+const redactUrl = (u) => String(u).replace(/\/\/[^/@]*@/, '//***@').replace(/\?.*$/, '?***');
+
 const resolveDryRun = (env = process.env) =>
     String(env.DRY_RUN ?? '').trim().toLowerCase() !== 'false';
 
@@ -81,7 +84,7 @@ class TradingMonitor {
         this.isScanning = false;
 
         console.log('🚀 OpenClaw Solana Trading Monitor Started');
-        console.log('📊 Configuration:', JSON.stringify(this.config, null, 2));
+        console.log('📊 Configuration:', JSON.stringify({ ...this.config, rpcUrl: redactUrl(this.config.rpcUrl) }, null, 2));
 
         if (this.config.dryRun) {
             console.log('🧪 DRY RUN MODE: No real trades will be executed');
@@ -614,6 +617,7 @@ class TradingMonitor {
 
 module.exports = TradingMonitor;
 module.exports.resolveDryRun = resolveDryRun;
+module.exports.redactUrl = redactUrl;
 
 // Run the monitor
 if (require.main === module) {
