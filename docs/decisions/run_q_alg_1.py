@@ -34,18 +34,32 @@ def weighted(q: Question) -> dict[str, dict[str, float]]:
     return out
 
 
+GATE_MIN_TOKENS_POSITIVE: int = 4  # von 7; Gate-Definition siehe ZUSTANDSMATRIX.md R5a
+
+
+def gate_passed(g: dict) -> bool:
+    """R5a: Gate aus den Messwerten neu berechnen statt das gespeicherte Flag zu übernehmen."""
+    return g["a1MeanReturnPct"] > 0 and g["a1TokensPositive"] >= GATE_MIN_TOKENS_POSITIVE
+
+
 def validate(led: Ledger, qid: str, status: str) -> str:
-    """Validierungs-Gate (ADR-001): Backtest-Evidenz als eigenes Event; Gate verfehlt ⇒ ESCALATED (R6)."""
+    """R5a: VALIDATE-Event; Gate verfehlt ⇒ eigenes ESCALATE-Event, Entscheidung aufgehoben."""
     path = HERE / f"{qid}.validation.json"
     if status != "DECIDED" or not path.exists():
         return status
-    v = json.loads(path.read_text())
-    passed = bool(v["gate"]["passed"])
+    g = json.loads(path.read_text())["gate"]
+    passed = gate_passed(g)
+    assert passed == bool(g["passed"]), "validation.json: gespeichertes Flag widerspricht Messwerten"
     led.append("VALIDATE", {"q": qid, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()[:16],
-                            "gate": v["gate"]["criterion"], "passed": passed,
-                            "a1_mean_return_pct": round(v["gate"]["a1MeanReturnPct"], 2),
-                            "a1_tokens_positive": v["gate"]["a1TokensPositive"]}, "minor")
-    return "DECIDED" if passed else "ESCALATED"
+                            "gate": g["criterion"], "passed": passed,
+                            "a1_mean_return_pct": round(g["a1MeanReturnPct"], 2),
+                            "a1_tokens_positive": g["a1TokensPositive"]}, "minor")
+    if passed:
+        return "DECIDED"
+    # Abweichung offen dokumentiert: Gate wurde erst nach Sichtung der Bewertungen festgelegt
+    led.append("ESCALATE", {"q": qid, "status": "ESCALATED", "decision": None,
+                            "reason": "validation_gate_failed", "gate_preregistered": False}, "minor")
+    return "ESCALATED"
 
 
 def main(rnd: int = 1) -> None:
@@ -63,6 +77,7 @@ def main(rnd: int = 1) -> None:
     led.append("AGGREGATE", {"q": q.qid, "status": status, "decision": decision},
                "minor" if status == "DECIDED" else "patch")
     status = validate(led, q.qid, status)
+    decision = decision if status == "DECIDED" else None
     print(json.dumps({"roles": roles, "per_role": weighted(q), "status": status,
                       "decision": decision, "version": led.version,
                       "head": led.events[-1]["hash"][:8], "verify": led.verify()}, indent=1))

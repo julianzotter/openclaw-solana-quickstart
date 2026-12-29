@@ -29,6 +29,7 @@ Referenzimplementierung: [`decision_matrix.py`](decision_matrix.py).
 | R3 | Bewertungen blind & getrennt (eigener Kontext, nur Q + K + geschlossene Vorentscheidungen) | kein Zugriff auf fremde Voten |
 | R4 | Bewertung = Score je K (0–3), Muss-Pass/Fail, Konfidenz, Annahmen, **≥ 1 Evidenz-Ref** | sonst ungültig |
 | R5 | Aggregation: Veto bei Muss-Fail → Median je K → gewichtete Summe → Marge ≥ δ und Streuung ≤ 1 ⇒ DECIDED, sonst CONFLICT | deterministisch |
+| R5a | Empirisches Gate: Kriterium (Metrik, Schwelle, Kosten, Datenbasis) als Event **vor** Datensichtung fixieren; Gate aus Messwerten neu berechnen. DECIDED gilt erst nach bestandenem Gate; verfehlt ⇒ ESCALATE-Event, Entscheidung = ∅ | VALIDATE-Event + ggf. ESCALATE im Log |
 | R6 | CONFLICT: 1 Delphi-Runde (anonymisierte Begründungen), danach ESCALATED an Zielverantwortliche | max. 2 Runden |
 | R7 | Änderung an Q oder Annahme ⇒ transitive Abhängige → STALE, nur diese neu bewerten | Propagation im Log |
 | R8 | Jede Zustandsänderung = 1 Event + Versionssprung | `verify()` = true |

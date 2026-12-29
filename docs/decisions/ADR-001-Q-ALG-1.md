@@ -3,14 +3,14 @@
 | Feld | Wert |
 |---|---|
 | Status | **ESCALATED** — A1 Rangsieger, Validierungs-Gate **nicht bestanden** ⇒ keine Live-Freigabe |
-| Version / Head | 1.2.0 / `b045e1e9` (VALIDATE-Event); 1.1.0 / `94b27292` (`Q-ALG-1.ledger.json`, `verify() = true`; Bewertungs-JSONs nachträglich versioniert, vorher durch `.gitignore *.json` ausgeschlossen) |
+| Version / Head | 1.3.0 / `95dedd01` (ESCALATE-Event, Entscheidung = ∅, R5a); 1.2.0 / `b045e1e9` (VALIDATE-Event); 1.1.0 / `94b27292` (`Q-ALG-1.ledger.json`, `verify() = true`; Bewertungs-JSONs nachträglich versioniert, vorher durch `.gitignore *.json` ausgeschlossen) |
 | Router (R2) | QNT (3 Tag-Treffer) · OPS (2) · RSK (2, adversarial) |
 | Replay | `python3 -I docs/decisions/run_q_alg_1.py` |
 
 ## Matrix-Zeile
 | Q | K | Opt | B1 QNT | B2 OPS | B3 RSK | Ent | St |
 |---|---|---|---|---|---|---|---|
-| Q-ALG-1 | signal,risk,robust,impl | A0–A3 | A1:2.0:.55 | A1:2.0:.60 | A1:1.5:.55 | **A1** | DECIDED |
+| Q-ALG-1 | signal,risk,robust,impl | A0–A3 | A1:2.0:.55 | A1:2.0:.60 | A1:1.5:.55 | ∅ (A1 Rang 1) | ESCALATED |
 
 ## Aggregation (R5: Veto → Median je Kriterium → Σ Gewicht)
 | Option | signal (0,3) | risk (0,3) | robust (0,2) | impl (0,2) | Σ | max. Streuung |

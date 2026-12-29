@@ -88,5 +88,22 @@
    0
   ],
   "hash": "b045e1e9c024d32a4fcd840e1f71fe8ae271fe76adaa52e70f11caf46604bcad"
+ },
+ {
+  "kind": "ESCALATE",
+  "payload": {
+   "q": "Q-ALG-1",
+   "status": "ESCALATED",
+   "decision": null,
+   "reason": "validation_gate_failed",
+   "gate_preregistered": false
+  },
+  "prev": "b045e1e9c024d32a4fcd840e1f71fe8ae271fe76adaa52e70f11caf46604bcad",
+  "v": [
+   1,
+   3,
+   0
+  ],
+  "hash": "95dedd0199279f5cd7a2672f66d6d0f4ac44cf3099a9bcd81d40a4feaed78f63"
  }
 ]
