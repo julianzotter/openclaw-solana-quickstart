@@ -5,6 +5,19 @@ const path = require('path');
 
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
+/**
+ * Jupiter liefert priceImpactPct als Bruchteil (0.19 = 19 %), nicht in Prozent.
+ * Empirisch geprüft 2026-12-29: USDC→JTO, 10 vs. 200 000 USDC → Kurs −18,9 %, API 0.1936.
+ */
+const priceImpactPercent = (quote) => 100 * Math.abs(parseFloat(quote?.priceImpactPct || 0));
+
+/** Grenze in Prozent; Überschreitung blockiert den Swap (auch im DRY_RUN, damit Paper = Live). */
+const assertPriceImpact = (impactPct, maxPct) => {
+    if (!(impactPct <= maxPct)) {
+        throw new Error(`Price Impact ${impactPct.toFixed(2)} % > Limit ${maxPct} % — Swap abgebrochen`);
+    }
+};
+
 class JupiterSwap {
     /**
      * @param {string} rpcUrl
@@ -14,6 +27,7 @@ class JupiterSwap {
     constructor(rpcUrl = 'https://api.mainnet-beta.solana.com', maxSlippage = 1, opts = {}) {
         this.connection = new Connection(rpcUrl, 'confirmed');
         this.maxSlippage = maxSlippage;
+        this.maxPriceImpactPct = parseFloat(opts.maxPriceImpactPct ?? process.env.MAX_PRICE_IMPACT ?? 1);
         // quote-api.jup.ag/v6 ist abgekündigt; Nachfolger: api.jup.ag/swap/v1
         this.baseUrl = process.env.JUPITER_API_URL || 'https://api.jup.ag/swap/v1';
         this.decimalsCache = new Map([[USDC_MINT, 6]]);
@@ -169,7 +183,10 @@ class JupiterSwap {
             const outputDecimals = await this.getDecimals(outputMint);
             const inputAmount = Number(quote.inAmount) / 10 ** inputDecimals;
             const outputAmount = Number(quote.outAmount) / 10 ** outputDecimals;
-            const priceImpact = parseFloat(quote.priceImpactPct || 0); // Rohwert der API (unverändert)
+            const priceImpact = priceImpactPercent(quote); // in Prozent
+            // Nur Einstiege blockieren: ein blockierter Ausstieg ließe eine Position ungeschützt
+            if (inputMint === USDC_MINT) assertPriceImpact(priceImpact, this.maxPriceImpactPct);
+            else if (priceImpact > this.maxPriceImpactPct) console.warn(`⚠️  Exit mit hohem Price Impact: ${priceImpact.toFixed(2)} %`);
 
             console.log(`📊 Quote: ${inputAmount} ${inputToken} → ${outputAmount.toFixed(6)} ${outputToken}`);
             console.log(`📈 Price Impact: ${priceImpact.toFixed(2)}%`);
@@ -264,6 +281,8 @@ class JupiterSwap {
 
 module.exports = JupiterSwap;
 module.exports.USDC_MINT = USDC_MINT;
+module.exports.priceImpactPercent = priceImpactPercent;
+module.exports.assertPriceImpact = assertPriceImpact;
 
 // CLI usage example
 if (require.main === module) {
