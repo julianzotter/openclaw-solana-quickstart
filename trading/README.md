@@ -75,7 +75,7 @@ SCAN_INTERVAL=30000      # Scan every 30 seconds
 MAX_POSITIONS=3          # Maximum concurrent positions
 
 # Safety Features
-DRY_RUN=false           # Set to true for paper trading
+DRY_RUN=true            # Default (fail-safe): live only with explicit DRY_RUN=false
 BLACKLIST=MEME,SCAM     # Comma-separated token keywords to avoid
 ```
 

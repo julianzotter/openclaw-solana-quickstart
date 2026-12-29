@@ -23,6 +23,13 @@ const DEFAULT_UNIVERSE = [
 
 const num = (v, d) => (v === undefined || v === '' || Number.isNaN(parseFloat(v)) ? d : parseFloat(v));
 
+/**
+ * Fail-safe: Live-Handel nur bei explizitem DRY_RUN=false.
+ * Fehlend, leer oder Tippfehler → Paper-Trading (ADR-001: Gate nicht bestanden).
+ */
+const resolveDryRun = (env = process.env) =>
+    String(env.DRY_RUN ?? '').trim().toLowerCase() !== 'false';
+
 class TradingMonitor {
     constructor() {
         this.config = {
@@ -58,7 +65,7 @@ class TradingMonitor {
             runDuration: num(process.env.RUN_DURATION, 0), // ms; 0 = unbegrenzt
 
             // Safety
-            dryRun: process.env.DRY_RUN === 'true',
+            dryRun: resolveDryRun(),
             paperEquity: num(process.env.PAPER_EQUITY, 100), // USDC-Startkapital im DRY_RUN
             maxDailyLoss: num(process.env.MAX_DAILY_LOSS, 100), // USD realisiert je UTC-Tag
             blacklist: (process.env.BLACKLIST || 'MEME,SCAM,INU,DOGE').split(',').map(s => s.trim().toLowerCase())
@@ -606,6 +613,7 @@ class TradingMonitor {
 }
 
 module.exports = TradingMonitor;
+module.exports.resolveDryRun = resolveDryRun;
 
 // Run the monitor
 if (require.main === module) {
