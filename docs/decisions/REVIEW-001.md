@@ -10,12 +10,12 @@ Drei unabhängige Reviewer, getrennte Kontexte, nur Lesezugriff: **STAT** (Backt
 | SEC-F6 | mittel | RPC-URL mit API-Key im Start-Log | maskiert (89ce872) |
 | SEC-F7 | mittel | Wallet-Schlüssel mit Default-Rechten | 0600; lesbare Datei wird abgelehnt (89ce872) |
 | PROC-F1/F2 | hoch | VALIDATE nicht spezifiziert; Ledger endete ohne Statuswechsel, ADR-Zeile zeigte DECIDED | Regel R5a; Gate wird neu berechnet; ESCALATE-Event, Entscheidung = ∅ (Head `95dedd01`) |
+| SEC-F3 | hoch | Exit-Retries unbegrenzt; fehlender Kurs ⇒ Stop-Prüfung entfällt; Confirm-Timeout kann gelandeten Swap verdecken | Retry-Cap + Alarm + Entry-Stopp; Saldo-Abgleich vor erneutem Verkauf; Jupiter-Ersatzkurs; Signatur bei unbestätigtem Swap (s. u.) |
+| SEC-F5 | mittel | `positions.json` nicht atomar; Parse-Fehler ⇒ Start mit 0 Positionen | tmp + fsync + rename; Parse-Fehler ⇒ Start verweigert (s. u.) |
 
 ## Offen, klein (nächste Schritte)
 | ID | Schwere | Befund | Vorschlag |
 |---|---|---|---|
-| SEC-F3 | hoch | Exit-Retries unbegrenzt; fehlender Kurs ⇒ Stop-Prüfung entfällt; Confirm-Timeout kann gelandeten Swap verdecken | Retry-Cap + Halt + Saldo-Abgleich vor erneutem Verkauf |
-| SEC-F5 | mittel | `positions.json` nicht atomar; Parse-Fehler ⇒ Start mit 0 Positionen | tmp + rename; bei Parse-Fehler Start verweigern |
 | SEC-F4 | mittel | `.env.example` nennt nicht umgesetzte Limits (`EMERGENCY_STOP_LOSS` u. a.) | umsetzen oder entfernen |
 | STAT-F3 | hoch | MDD-Vergleich A1 vs. B&H mit unterschiedlicher Methodik | MDD für alle bar-weise mark-to-market |
 | STAT-F6 | mittel | A0-Proxy prüft Stop nicht auf dem Einstiegsbar (Asymmetrie) | angleichen |

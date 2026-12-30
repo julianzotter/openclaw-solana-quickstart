@@ -15,6 +15,13 @@ This directory contains the core trading logic for your OpenClaw Solana agent.
 - Exit: ATR(14)×3-Trailing-Stop (steigt nur) mit Hard-Stop −10 %, Prüfung alle 10 s
 - `MAX_DAILY_LOSS`: keine neuen Entries nach realisiertem Tagesverlust
 
+### Exit-Robustheit (REVIEW-001)
+- Kein DexScreener-Kurs ⇒ ausführbarer Ersatzkurs per Jupiter-Quote; ohne jeden Kurs Alarm nach `MAX_PRICE_MISSES` Takten.
+- Fehlgeschlagener Exit ⇒ Retry je Takt; live vorher On-Chain-Saldo-Abgleich (unbestätigter Swap kann gelandet sein); ab `MAX_EXIT_FAILURES` Alarm.
+- Entry gesendet, aber unbestätigt ⇒ Alarm mit Signatur.
+- Jeder Alarm (`type: ALERT` in `trades.log`) sperrt neue Entries bis zum Neustart; offene Positionen werden weiter verwaltet.
+- `positions.json` atomar (tmp + fsync + rename); unlesbare Datei ⇒ Start verweigert.
+
 ### Werkzeuge
 | Befehl | Zweck |
 |---|---|

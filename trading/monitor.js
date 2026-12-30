@@ -30,6 +30,19 @@ const num = (v, d) => (v === undefined || v === '' || Number.isNaN(parseFloat(v)
 /** Query-String/Credentials aus URLs entfernen (RPC-URLs enthalten oft ?api-key=…). */
 const redactUrl = (u) => String(u).replace(/\/\/[^/@]*@/, '//***@').replace(/\?.*$/, '?***');
 
+/** Atomar schreiben: tmp-Datei + fsync + rename (kein halb geschriebener Zustand nach Crash). */
+const atomicWriteJson = (file, data) => {
+    const tmp = `${file}.${process.pid}.tmp`;
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+        fs.writeSync(fd, JSON.stringify(data, null, 2));
+        fs.fsyncSync(fd);
+    } finally {
+        fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+};
+
 const resolveDryRun = (env = process.env) =>
     String(env.DRY_RUN ?? '').trim().toLowerCase() !== 'false';
 
@@ -71,6 +84,9 @@ class TradingMonitor {
             dryRun: resolveDryRun(),
             paperEquity: num(process.env.PAPER_EQUITY, 100), // USDC-Startkapital im DRY_RUN
             maxDailyLoss: num(process.env.MAX_DAILY_LOSS, 100), // USD realisiert je UTC-Tag
+            maxExitFailures: num(process.env.MAX_EXIT_FAILURES, 5), // danach Alarm + Entry-Stopp
+            maxPriceMisses: num(process.env.MAX_PRICE_MISSES, 3),   // Takte ohne Kurs bis Alarm
+            stateDir: process.env.STATE_DIR || __dirname,           // positions.json, trades.log
             blacklist: (process.env.BLACKLIST || 'MEME,SCAM,INU,DOGE').split(',').map(s => s.trim().toLowerCase())
         };
 
@@ -80,6 +96,7 @@ class TradingMonitor {
         this.markets = new Map();   // mint -> { pool, tokenSide, bars, barKey }
         this.busy = new Set();      // Adressen mit laufendem Swap
         this.realizedPnl = 0;       // Sitzung
+        this.entryHalt = null; // Grund, falls neue Entries gesperrt sind (Alarm)
         this.dailyPnl = this.loadDailyPnl();
         this.isScanning = false;
 
@@ -145,6 +162,11 @@ class TradingMonitor {
      */
     async scanMarkets() {
         console.log(`🔍 [${new Date().toISOString()}] Scanning markets (${this.config.strategy})...`);
+
+        if (this.entryHalt) {
+            console.log(`🛑 Entries gesperrt: ${this.entryHalt} — offene Positionen werden weiter verwaltet`);
+            return;
+        }
 
         if (this.isHalted()) {
             console.log(`🛑 Daily loss limit erreicht (${this.dailyPnl.pnl.toFixed(2)} / -${this.config.maxDailyLoss} USD) — keine neuen Entries`);
@@ -306,6 +328,11 @@ class TradingMonitor {
 
         } catch (error) {
             console.error(`❌ Failed to enter position for ${token.symbol}:`, error.message);
+            if (error.signature) {
+                // Gesendet, aber unbestätigt: Tokens evtl. in der Wallet, aber nicht verwaltet
+                this.alert('ENTRY_UNCONFIRMED', { token: token.symbol, address: token.address,
+                    signature: error.signature, error: error.message });
+            }
         } finally {
             this.busy.delete(token.address);
         }
@@ -332,9 +359,17 @@ class TradingMonitor {
      * Check a single position for exit signals
      */
     async checkPosition(address, position, currentData) {
-        if (!currentData) return;
+        const currentPrice = currentData?.price ?? await this.fallbackPrice(address, position);
+        if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
+            position.priceMisses = (position.priceMisses || 0) + 1;
+            console.error(`⚠️  ${position.token}: kein Kurs (Takt ${position.priceMisses}) — Stop nicht prüfbar`);
+            if (position.priceMisses === this.config.maxPriceMisses) {
+                this.alert('PRICE_UNAVAILABLE', { token: position.token, address, misses: position.priceMisses });
+            }
+            return;
+        }
+        position.priceMisses = 0;
 
-        const currentPrice = currentData.price;
         const pnl = ((currentPrice - position.entryPrice) / position.entryPrice) * 100;
         const currentValue = position.amount * currentPrice;
 
@@ -378,43 +413,113 @@ class TradingMonitor {
     }
 
     /**
+     * Ersatzkurs, wenn DexScreener keinen liefert: ausführbarer Verkaufspreis per Jupiter-Quote
+     */
+    async fallbackPrice(address, position) {
+        try {
+            const quote = await this.swapper.getQuote(address, USDC_MINT, BigInt(position.amountRaw));
+            return (Number(quote.outAmount) / 1e6) / position.amount;
+        } catch (error) {
+            console.error(`⚠️  ${position.token}: Ersatzkurs fehlgeschlagen:`, error.message);
+            return NaN;
+        }
+    }
+
+    /**
+     * Verkaufsmenge: nach einem Fehlversuch live den On-Chain-Saldo abgleichen
+     * (ein unbestätigter Swap kann gelandet sein). 0n = bereits verkauft.
+     */
+    async resolveSellAmount(address, position) {
+        const planned = BigInt(position.amountRaw);
+        if (this.config.dryRun || !position.exitFailures) return planned;
+        const balance = await this.swapper.getTokenBalanceRaw(address);
+        if (balance < planned) {
+            console.warn(`⚠️  ${position.token}: Saldo ${balance} < geplant ${planned} — verkaufe Saldo`);
+            return balance;
+        }
+        return planned;
+    }
+
+    /**
      * Exit a trading position
      * Verkauft exakt die Rohmenge aus dem Entry (keine Decimals-Annahme).
-     * Fehlschlag: Position bleibt offen und wird im nächsten Takt erneut versucht.
+     * Fehlschlag: Retry im nächsten Takt; ab MAX_EXIT_FAILURES Alarm + Entry-Stopp.
      */
     async exitPosition(address, position, reason) {
         this.busy.add(address);
         try {
             console.log(`🚪 Exiting position: ${position.token} - ${reason}`);
+            const amountRaw = await this.resolveSellAmount(address, position);
+            if (amountRaw === 0n) return this.closeReconciled(address, position, reason);
 
-            const result = await this.swapper.swap(address, USDC_MINT, BigInt(position.amountRaw), this.config.dryRun);
-
-            const finalValue = result.outputAmount;
-            const pnl = finalValue - position.usdcInvested;
-            const pnlPercent = (pnl / position.usdcInvested) * 100;
-
-            console.log(`✅ Position closed: ${position.token} → $${finalValue.toFixed(2)} USDC`);
-            console.log(`📈 P&L: ${pnl > 0 ? '+' : ''}$${pnl.toFixed(2)} (${pnl > 0 ? '+' : ''}${pnlPercent.toFixed(1)}%)`);
-
-            this.positions.delete(address);
-            this.savePositions();
-            this.recordPnl(pnl);
-
-            this.logTrade({
-                type: 'EXIT', token: position.token, address, strategy: position.strategy, reason,
-                entryPrice: position.entryPrice, exitPrice: finalValue / position.amount,
-                entryTime: position.entryTime, exitTime: new Date().toISOString(),
-                invested: position.usdcInvested, finalValue, pnl, pnlPercent,
-                signature: result.signature, dryRun: this.config.dryRun
-            });
-
+            const result = await this.swapper.swap(address, USDC_MINT, amountRaw, this.config.dryRun);
+            this.closePosition(address, position, reason, result);
         } catch (error) {
-            position.exitFailures = (position.exitFailures || 0) + 1;
-            this.savePositions();
-            console.error(`❌ Failed to exit position for ${position.token} (Versuch ${position.exitFailures}, Retry im nächsten Takt):`, error.message);
+            this.recordExitFailure(address, position, error);
         } finally {
             this.busy.delete(address);
         }
+    }
+
+    /**
+     * Abschluss nach erfolgreichem Verkauf: PnL, Zustand, Log
+     */
+    closePosition(address, position, reason, result) {
+        const finalValue = result.outputAmount;
+        const pnl = finalValue - position.usdcInvested;
+        const pnlPercent = (pnl / position.usdcInvested) * 100;
+
+        console.log(`✅ Position closed: ${position.token} → $${finalValue.toFixed(2)} USDC`);
+        console.log(`📈 P&L: ${pnl > 0 ? '+' : ''}$${pnl.toFixed(2)} (${pnl > 0 ? '+' : ''}${pnlPercent.toFixed(1)}%)`);
+
+        this.positions.delete(address);
+        this.savePositions();
+        this.recordPnl(pnl);
+
+        this.logTrade({
+            type: 'EXIT', token: position.token, address, strategy: position.strategy, reason,
+            entryPrice: position.entryPrice, exitPrice: finalValue / position.amount,
+            entryTime: position.entryTime, exitTime: new Date().toISOString(),
+            invested: position.usdcInvested, finalValue, pnl, pnlPercent,
+            signature: result.signature, dryRun: this.config.dryRun
+        });
+    }
+
+    /**
+     * Saldo 0 nach Fehlversuch: ein früherer Swap ist gelandet. Position schließen;
+     * PnL unbekannt ⇒ Alarm zur manuellen Prüfung (Wallet-Historie).
+     */
+    closeReconciled(address, position, reason) {
+        this.positions.delete(address);
+        this.savePositions();
+        this.logTrade({ type: 'EXIT_RECONCILED', token: position.token, address, reason,
+            invested: position.usdcInvested, exitFailures: position.exitFailures,
+            lastExitSignature: position.lastExitSignature ?? null, dryRun: this.config.dryRun });
+        this.alert('EXIT_RECONCILED', { token: position.token, address,
+            note: 'On-Chain-Saldo 0 — PnL nicht verbucht, Wallet-Historie prüfen' });
+    }
+
+    /**
+     * Fehlversuch zählen; einmalig Alarm beim Erreichen des Limits
+     */
+    recordExitFailure(address, position, error) {
+        position.exitFailures = (position.exitFailures || 0) + 1;
+        if (error.signature) position.lastExitSignature = error.signature;
+        this.savePositions();
+        console.error(`❌ Failed to exit position for ${position.token} (Versuch ${position.exitFailures}, Retry im nächsten Takt):`, error.message);
+        if (position.exitFailures === this.config.maxExitFailures) {
+            this.alert('EXIT_FAILED', { token: position.token, address,
+                attempts: position.exitFailures, error: error.message });
+        }
+    }
+
+    /**
+     * Alarm: in trades.log protokollieren und neue Entries sperren (Exits laufen weiter)
+     */
+    alert(kind, details) {
+        console.error(`🚨 ALERT ${kind}:`, JSON.stringify(details));
+        this.entryHalt = this.entryHalt || `${kind} (${details.token ?? '?'})`;
+        this.logTrade({ type: 'ALERT', alert: kind, ...details });
     }
 
     /**
@@ -526,7 +631,7 @@ class TradingMonitor {
     loadDailyPnl() {
         const day = new Date().toISOString().slice(0, 10);
         const state = { day, pnl: 0 };
-        const logFile = path.join(__dirname, 'trades.log');
+        const logFile = this.statePath('trades.log');
         if (!fs.existsSync(logFile)) return state;
         for (const line of fs.readFileSync(logFile, 'utf8').split('\n')) {
             try {
@@ -560,20 +665,20 @@ class TradingMonitor {
      * Save positions to file
      */
     savePositions() {
-        const positionsFile = path.join(__dirname, 'positions.json');
+        const positionsFile = this.statePath('positions.json');
         const positionsArray = Array.from(this.positions.entries()).map(([address, position]) => ({
             address,
             ...position
         }));
 
-        fs.writeFileSync(positionsFile, JSON.stringify(positionsArray, null, 2));
+        atomicWriteJson(positionsFile, positionsArray);
     }
 
     /**
      * Load positions from file
      */
     loadPositions() {
-        const positionsFile = path.join(__dirname, 'positions.json');
+        const positionsFile = this.statePath('positions.json');
 
         if (fs.existsSync(positionsFile)) {
             try {
@@ -587,7 +692,8 @@ class TradingMonitor {
                 });
                 console.log(`📁 Loaded ${this.positions.size} existing positions`);
             } catch (error) {
-                console.error('❌ Error loading positions:', error.message);
+                // Fail-closed: lieber nicht starten als gehaltene Tokens unverwaltet lassen
+                throw new Error(`positions.json unlesbar (${error.message}) — Start verweigert; Datei prüfen/wiederherstellen`);
             }
         }
     }
@@ -603,8 +709,13 @@ class TradingMonitor {
 
         console.log('📝', JSON.stringify(logEntry));
 
-        const logFile = path.join(__dirname, 'trades.log');
+        const logFile = this.statePath('trades.log');
         fs.appendFileSync(logFile, JSON.stringify(logEntry) + '\n');
+    }
+
+    /** Pfad einer Zustandsdatei (STATE_DIR, Default: trading/) */
+    statePath(name) {
+        return path.join(this.config.stateDir, name);
     }
 
     /**
@@ -618,6 +729,7 @@ class TradingMonitor {
 module.exports = TradingMonitor;
 module.exports.resolveDryRun = resolveDryRun;
 module.exports.redactUrl = redactUrl;
+module.exports.atomicWriteJson = atomicWriteJson;
 
 // Run the monitor
 if (require.main === module) {

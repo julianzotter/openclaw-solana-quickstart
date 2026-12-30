@@ -144,11 +144,19 @@ class JupiterSwap {
 
             console.log('📤 Transaction sent:', signature);
 
-            // Wait for confirmation
-            const confirmation = await this.connection.confirmTransaction(signature, 'confirmed');
-            
+            // Wait for confirmation — Fehler nach dem Senden: Signatur anhängen,
+            // denn die Transaktion kann trotzdem gelandet sein (Aufrufer gleicht Saldo ab)
+            let confirmation;
+            try {
+                confirmation = await this.connection.confirmTransaction(signature, 'confirmed');
+            } catch (error) {
+                error.signature = signature;
+                error.unconfirmed = true;
+                throw error;
+            }
+
             if (confirmation.value.err) {
-                throw new Error(`Transaction failed: ${confirmation.value.err}`);
+                throw new Error(`Transaction failed: ${JSON.stringify(confirmation.value.err)}`);
             }
 
             console.log('✅ Transaction confirmed:', signature);
@@ -226,6 +234,17 @@ class JupiterSwap {
             console.error(`❌ Swap failed: ${error.message}`);
             throw error;
         }
+    }
+
+    /**
+     * On-chain-Saldo eines Tokens in Basiseinheiten (Summe aller Token-Accounts der Wallet)
+     * @param {string} mint
+     * @returns {Promise<bigint>}
+     */
+    async getTokenBalanceRaw(mint) {
+        const res = await this.connection.getParsedTokenAccountsByOwner(
+            this.wallet.publicKey, { mint: new PublicKey(mint) });
+        return res.value.reduce((s, a) => s + BigInt(a.account.data.parsed.info.tokenAmount.amount), 0n);
     }
 
     /**
